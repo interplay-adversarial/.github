@@ -35,8 +35,8 @@ jobs:
       - name: PR Agent (Inkling-2-Small)
         id: inkling
         continue-on-error: true
-        # v0.50.0
-        uses: the-pr-agent/pr-agent@e673a02076ce09a4726c3d0c3cc85780e59ca52b
+        # v0.51.0
+        uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_KEY: ${{ secrets.ENMAAS_API_KEY }}
@@ -65,8 +65,8 @@ jobs:
         id: glm
         continue-on-error: true
         if: steps.inkling.outcome == 'failure'
-        # v0.50.0
-        uses: the-pr-agent/pr-agent@e673a02076ce09a4726c3d0c3cc85780e59ca52b
+        # v0.51.0
+        uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_KEY: ${{ secrets.ENMAAS_API_KEY }}
@@ -94,8 +94,8 @@ jobs:
       - name: PR Agent (Muse-Spark)
         id: muse
         if: steps.inkling.outcome == 'failure' && steps.glm.outcome == 'failure'
-        # v0.50.0
-        uses: the-pr-agent/pr-agent@e673a02076ce09a4726c3d0c3cc85780e59ca52b
+        # v0.51.0
+        uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_KEY: ${{ secrets.ENMAAS_API_KEY }}
