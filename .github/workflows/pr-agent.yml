@@ -3,7 +3,7 @@ name: PR Agent (reusable)
 on:
   workflow_call:
     inputs:
-      # DEPRECATED, ignored: models are tried in a fixed order (glm-53-flash, qwen38-27b, gemma4).
+      # DEPRECATED, ignored: models are tried in a fixed order (Inkling-2-Small, glm-5-3, Muse-Spark).
       model:
         type: string
         default: ""
@@ -14,7 +14,9 @@ on:
         type: string
         default: "128000"
     secrets:
-      MAAS_API_KEY:
+      ENMAAS_API_KEY:
+        required: true
+      ENMAAS_API_BASE:          # OpenAI-compatible base URL of the EnMaaS instance, ending in /v1
         required: true
 
 permissions: {}
@@ -27,20 +29,50 @@ jobs:
       pull-requests: write
       contents: read
     # Tried in order; a later model runs only if the previous step failed (the model gives
-    # unparseable output or the backend is down). Each model has its own MaaS path, so this is
-    # step-level fallback rather than litellm fallback_models, which share one api_base.
+    # unparseable output or the backend is down). Step-level fallback keeps each model's own
+    # settings and shows which model produced the review.
     steps:
-      - name: PR Agent (glm-53-flash)
+      - name: PR Agent (Inkling-2-Small)
+        id: inkling
+        continue-on-error: true
+        # v0.50.0
+        uses: the-pr-agent/pr-agent@e673a02076ce09a4726c3d0c3cc85780e59ca52b
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_KEY: ${{ secrets.ENMAAS_API_KEY }}
+          OPENAI.API_BASE: ${{ secrets.ENMAAS_API_BASE }}
+          config.model: openai/rits/thinkingmachines/Inkling-2-Small
+          config.fallback_models: '["openai/rits/thinkingmachines/Inkling-2-Small"]'
+          config.custom_model_max_tokens: ${{ inputs.max_tokens }}
+          config.duplicate_examples: "true"
+          config.temperature: "0.1"                     # lower than the 0.2 default: fewer confident-but-wrong findings
+          config.patch_extra_lines_after: "3"            # more trailing hunk context per file (default 1)
+          LITELLM.EXTRA_BODY: '{"chat_template_kwargs": {"enable_thinking": false}}'
+          github_action_config.auto_review: "true"
+          github_action_config.auto_describe: "true"
+          pr_description.publish_description_as_comment: "true"   # keep the PR body (git-hygiene needs its sign-off line)
+          github_action_config.auto_improve: "false"
+          github_action_config.pr_actions: '["opened", "reopened", "ready_for_review", "review_requested"]'
+          pr_reviewer.enable_large_pr_chunking: "true"   # split oversized diffs into multiple reviewed chunks instead of clipping/skipping files
+          pr_reviewer.max_number_of_calls: "6"           # default 3; allow more chunk calls to cover larger PRs
+          pr_reviewer.inline_key_issues: "true"          # anchor each finding to a specific file+line instead of free-text claims
+          pr_reviewer.extra_instructions: >-
+            Only report a finding if you can cite the exact file and line shown in the diff.
+            If the diff does not give enough context to be certain, say so explicitly instead
+            of asserting a defect. Never assume the behavior of code that is not shown in this diff.
+
+      - name: PR Agent (glm-5-3)
         id: glm
         continue-on-error: true
+        if: steps.inkling.outcome == 'failure'
         # v0.50.0
         uses: the-pr-agent/pr-agent@e673a02076ce09a4726c3d0c3cc85780e59ca52b
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OPENAI_KEY: ${{ secrets.MAAS_API_KEY }}
-          OPENAI.API_BASE: https://maas.apps.ocp.cloud.rhai-tmm.dev/prelude-maas/glm-53-flash/v1
-          config.model: openai/glm-53-flash
-          config.fallback_models: '["openai/glm-53-flash"]'
+          OPENAI_KEY: ${{ secrets.ENMAAS_API_KEY }}
+          OPENAI.API_BASE: ${{ secrets.ENMAAS_API_BASE }}
+          config.model: openai/rits/zai-org/glm-5-3
+          config.fallback_models: '["openai/rits/zai-org/glm-5-3"]'
           config.custom_model_max_tokens: ${{ inputs.max_tokens }}
           config.duplicate_examples: "true"
           config.temperature: "0.1"                     # lower than the 0.2 default: fewer confident-but-wrong findings
@@ -59,47 +91,17 @@ jobs:
             If the diff does not give enough context to be certain, say so explicitly instead
             of asserting a defect. Never assume the behavior of code that is not shown in this diff.
 
-      - name: PR Agent (qwen38-27b)
-        id: qwen
-        if: steps.glm.outcome == 'failure'
-        continue-on-error: true
+      - name: PR Agent (Muse-Spark)
+        id: muse
+        if: steps.inkling.outcome == 'failure' && steps.glm.outcome == 'failure'
         # v0.50.0
         uses: the-pr-agent/pr-agent@e673a02076ce09a4726c3d0c3cc85780e59ca52b
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OPENAI_KEY: ${{ secrets.MAAS_API_KEY }}
-          OPENAI.API_BASE: https://maas.apps.ocp.cloud.rhai-tmm.dev/prelude-maas/qwen38-27b/v1
-          config.model: openai/qwen38-27b
-          config.fallback_models: '["openai/qwen38-27b"]'
-          config.custom_model_max_tokens: ${{ inputs.max_tokens }}
-          config.duplicate_examples: "true"
-          config.temperature: "0.1"                     # lower than the 0.2 default: fewer confident-but-wrong findings
-          config.patch_extra_lines_after: "3"            # more trailing hunk context per file (default 1)
-          LITELLM.EXTRA_BODY: '{"chat_template_kwargs": {"enable_thinking": false}}'
-          github_action_config.auto_review: "true"
-          github_action_config.auto_describe: "true"
-          pr_description.publish_description_as_comment: "true"   # keep the PR body (git-hygiene needs its sign-off line)
-          github_action_config.auto_improve: "false"
-          github_action_config.pr_actions: '["opened", "reopened", "ready_for_review", "review_requested"]'
-          pr_reviewer.enable_large_pr_chunking: "true"   # split oversized diffs into multiple reviewed chunks instead of clipping/skipping files
-          pr_reviewer.max_number_of_calls: "6"           # default 3; allow more chunk calls to cover larger PRs
-          pr_reviewer.inline_key_issues: "true"          # anchor each finding to a specific file+line instead of free-text claims
-          pr_reviewer.extra_instructions: >-
-            Only report a finding if you can cite the exact file and line shown in the diff.
-            If the diff does not give enough context to be certain, say so explicitly instead
-            of asserting a defect. Never assume the behavior of code that is not shown in this diff.
-
-      - name: PR Agent (gemma4)
-        id: gemma
-        if: steps.glm.outcome == 'failure' && steps.qwen.outcome == 'failure'
-        # v0.50.0
-        uses: the-pr-agent/pr-agent@e673a02076ce09a4726c3d0c3cc85780e59ca52b
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OPENAI_KEY: ${{ secrets.MAAS_API_KEY }}
-          OPENAI.API_BASE: https://maas.apps.ocp.cloud.rhai-tmm.dev/prelude-maas/gemma4/v1
-          config.model: openai/gemma4
-          config.fallback_models: '["openai/gemma4"]'
+          OPENAI_KEY: ${{ secrets.ENMAAS_API_KEY }}
+          OPENAI.API_BASE: ${{ secrets.ENMAAS_API_BASE }}
+          config.model: openai/rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4
+          config.fallback_models: '["openai/rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4"]'
           config.custom_model_max_tokens: ${{ inputs.max_tokens }}
           config.duplicate_examples: "true"
           config.temperature: "0.1"                     # lower than the 0.2 default: fewer confident-but-wrong findings
