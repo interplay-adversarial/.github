@@ -1,0 +1,59 @@
+# Twice a week, checks whether a fixed orjson has shipped and opens one issue if so.
+# Background: orjson 3.13.0 (latest) carries PYSEC-2026-4403..4406 with no fix. interplay excludes it
+# from its uv lock and agent-boundary-gate waives it in scripts/audit_dependencies.py (expires 2027-02-28).
+# Delete this workflow once both are cleaned up.
+name: orjson fix watch
+on:
+  schedule:
+    - cron: "0 8 * * 2,5"   # Tue/Fri 03:00 ET (outside the 08:00-16:00 ET MaaS peak)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Look for a release above 3.13.0 or a fix event in the advisories
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, urllib.request
+
+          def get(url):
+              with urllib.request.urlopen(url, timeout=30) as r:
+                  return json.load(r)
+
+          latest = get("https://pypi.org/pypi/orjson/json")["info"]["version"]
+          fixed = set()
+          for adv in ("PYSEC-2026-4403", "PYSEC-2026-4404", "PYSEC-2026-4405", "PYSEC-2026-4406"):
+              for aff in get(f"https://api.osv.dev/v1/vulns/{adv}").get("affected", []):
+                  for rng in aff.get("ranges", []):
+                      if rng.get("type") == "ECOSYSTEM":
+                          fixed.update(e["fixed"] for e in rng["events"] if "fixed" in e)
+          print(f"latest={latest} fixed_events={sorted(fixed)}")
+          if latest == "3.13.0" and not fixed:
+              raise SystemExit(0)
+
+          title = "orjson fix available: remove the PYSEC-2026-4403..4406 workarounds"
+          open_issues = subprocess.run(
+              ["gh", "issue", "list", "--state", "open", "--search", f'"{title}" in:title', "--json", "number"],
+              check=True, capture_output=True, text=True).stdout
+          if json.loads(open_issues):
+              raise SystemExit(0)
+          body = (
+              f"orjson latest on PyPI is **{latest}** (was 3.13.0); advisory fix versions: {sorted(fixed) or 'none listed'}.\n\n"
+              "When a release actually fixes PYSEC-2026-4403..4406:\n"
+              "- interplay: remove `exclude-dependencies = [\"orjson\"]` from `pyproject.toml`, relock, and revert the "
+              "uv-only note in `docs/runner-qualification.md`.\n"
+              "- agent-boundary-gate: bump orjson in the Gym locks and delete the `WAIVERS` entries in "
+              "`scripts/audit_dependencies.py`.\n"
+              "- Then delete `.github/workflows/orjson-fix-watch.yml` here.\n\n"
+              "Signed-off-by: William Caban <william.caban@gmail.com>"
+          )
+          subprocess.run(["gh", "issue", "create", "--title", title, "--body", body], check=True)
+          PY
